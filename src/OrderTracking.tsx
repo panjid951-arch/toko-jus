@@ -109,7 +109,7 @@ function OrderTracking({ orderCode, onHome }: { orderCode: string; onHome: () =>
           <div className="invoice-welcome"><span className="section-kicker">TERIMA KASIH SUDAH MEMESAN</span><h1>{isPaid ? <>Pesananmu segera<br /><em>dibuat fresh.</em></> : <>Satu teguk lagi<br /><em>menuju bahagia.</em></>}</h1><p>Order ID <strong>{order.order_code}</strong> · {date}</p></div>
           <div className={`payment-status-card ${isPaid ? 'is-paid' : ''}`}>
             <span className="payment-status-icon">{isPaid ? <CircleCheck size={22} /> : <Clock3 size={22} />}</span>
-            <div><small>STATUS PEMBAYARAN</small><strong>{paymentLabels[order.payment_status]}</strong><p>{isPaid ? 'Pembayaran berhasil diverifikasi oleh Midtrans.' : 'Selesaikan pembayaran di halaman Midtrans. Status akan diperbarui otomatis setelah terverifikasi.'}</p></div>
+            <div><small>STATUS PEMBAYARAN</small><strong>{paymentLabels[order.payment_status]}</strong><p>{isPaid ? 'Pembayaran berhasil diverifikasi oleh Xendit.' : 'Selesaikan pembayaran di halaman Xendit. Status akan diperbarui otomatis setelah terverifikasi.'}</p></div>
             <span className="payment-status-pill">{isPaid ? 'TERVERIFIKASI' : order.payment_status.toUpperCase()}</span>
           </div>
           {order.payment_status === 'pending' && <div className="pending-note"><ShieldCheck size={16} /> Jangan khawatir, kami baru mulai meracik setelah pembayaran terkonfirmasi.</div>}

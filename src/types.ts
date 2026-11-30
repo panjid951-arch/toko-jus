@@ -63,6 +63,6 @@ export interface Order {
   fulfillment_status: 'awaiting_payment' | 'payment_received' | 'preparing' | 'ready' | 'delivering' | 'completed' | 'cancelled'
   created_at: string
   items?: OrderItem[]
-  snap_token?: string
+  xendit_invoice_id?: string
   redirect_url?: string
 }

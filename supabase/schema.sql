@@ -43,7 +43,7 @@ create table if not exists public.orders (
   total integer not null,
   payment_status text not null default 'pending' check (payment_status in ('pending','paid','failed','expired','refunded')),
   fulfillment_status text not null default 'awaiting_payment' check (fulfillment_status in ('awaiting_payment','payment_received','preparing','ready','delivering','completed','cancelled')),
-  midtrans_transaction_id text,
+  xendit_invoice_id text,
   payment_method text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -62,6 +62,9 @@ create table if not exists public.order_items (
   subtotal integer not null,
   created_at timestamptz not null default now()
 );
+
+alter table public.orders add column if not exists xendit_invoice_id text;
+alter table public.orders drop column if exists midtrans_transaction_id;
 
 alter table public.products enable row level security;
 alter table public.shop_settings enable row level security;

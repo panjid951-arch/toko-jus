@@ -150,7 +150,7 @@ function App() {
       </header>
 
       <main>
-        {!isSupabaseConfigured && <div className="setup-notice"><span>Mode pratinjau katalog.</span> Sambungkan Supabase dan Midtrans di konfigurasi untuk mengaktifkan pesanan dan pembayaran.</div>}
+        {!isSupabaseConfigured && <div className="setup-notice"><span>Mode pratinjau katalog.</span> Sambungkan Supabase dan Xendit di konfigurasi untuk mengaktifkan pesanan dan pembayaran.</div>}
         {catalogWarning && <div className="setup-notice warning-notice">{catalogWarning}</div>}
         <section className="hero">
           <div className="hero-copy">
@@ -232,7 +232,7 @@ function App() {
                 </div>
               </article>
             })}</div>
-            <div className="cart-summary"><div><span>Subtotal menu</span><strong>{formatPrice(subtotal)}</strong></div><small>Ongkir dihitung setelah pilihan pengambilan.</small><button type="button" className="checkout-button" onClick={openCheckout}>Lanjut ke pembayaran <ArrowRight size={17} /></button><p><Check size={13} /> Pembayaran aman melalui Midtrans</p></div>
+            <div className="cart-summary"><div><span>Subtotal menu</span><strong>{formatPrice(subtotal)}</strong></div><small>Ongkir dihitung setelah pilihan pengambilan.</small><button type="button" className="checkout-button" onClick={openCheckout}>Lanjut ke pembayaran <ArrowRight size={17} /></button><p><Check size={13} /> Pembayaran aman melalui Xendit</p></div>
           </>}
         </aside>
       </div>}

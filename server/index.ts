@@ -10,8 +10,8 @@ app.use(express.json())
 
 const supabaseUrl = process.env.SUPABASE_URL
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-const midtransServerKey = process.env.MIDTRANS_SERVER_KEY
-const isProduction = process.env.MIDTRANS_IS_PRODUCTION === 'true'
+const xenditSecretKey = process.env.XENDIT_SECRET_KEY
+const xenditCallbackToken = process.env.XENDIT_CALLBACK_TOKEN
 const deliveryFee = Number(process.env.DELIVERY_FEE_IDR || 5000)
 
 function configured() {
@@ -35,12 +35,14 @@ async function db(path: string, init: RequestInit = {}) {
   return text ? JSON.parse(text) : null
 }
 
-app.get('/api/health', (_req, res) => res.json({ ok: configured(), paymentConfigured: Boolean(midtransServerKey) }))
+app.get('/api/health', (_req, res) => res.json({ ok: configured(), paymentConfigured: Boolean(xenditSecretKey && xenditCallbackToken) }))
 
 app.post('/api/checkout', async (req, res) => {
   try {
     if (!configured()) return res.status(503).json({ error: 'Database Supabase belum dikonfigurasi.' })
-    if (!midtransServerKey) return res.status(503).json({ error: 'Midtrans Server Key belum dikonfigurasi.' })
+    if (!xenditSecretKey || !xenditCallbackToken) {
+      return res.status(503).json({ error: 'Xendit Secret Key dan Callback Token belum dikonfigurasi.' })
+    }
 
     const body = req.body as {
       customer_name?: string
@@ -108,73 +110,72 @@ app.post('/api/checkout', async (req, res) => {
       body: JSON.stringify(orderItems.map((item) => ({ ...item, order_id: order.id }))),
     })
 
-    const snapBase = isProduction ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com'
-    const snapResponse = await fetch(`${snapBase}/snap/v1/transactions`, {
+    const invoiceResponse = await fetch('https://api.xendit.co/v2/invoices', {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
-        Authorization: `Basic ${Buffer.from(`${midtransServerKey}:`).toString('base64')}`,
+        Authorization: `Basic ${Buffer.from(`${xenditSecretKey}:`).toString('base64')}`,
       },
       body: JSON.stringify({
-        transaction_details: { order_id: orderCode, gross_amount: total },
-        customer_details: { first_name: body.customer_name.trim(), phone: (body.customer_phone || '').replace(/[\s()+-]/g, '') },
-        item_details: [
-          ...orderItems.map((item) => ({ id: item.product_name, name: item.product_name.slice(0, 50), price: item.unit_price, quantity: item.quantity })),
-          ...(shipping ? [{ id: 'ONGKIR', name: 'Ongkir Pringsewu', price: shipping, quantity: 1 }] : []),
-        ],
-        enabled_payments: ['credit_card', 'bca_va', 'bni_va', 'bri_va', 'mandiri_va', 'permata_va', 'gopay', 'shopeepay', 'qris'],
+        external_id: orderCode,
+        amount: total,
+        description: `Pesanan ${orderCode}`,
+        customer: {
+          given_names: body.customer_name.trim(),
+          mobile_number: (body.customer_phone || '').replace(/[\s()+-]/g, ''),
+        },
+        success_redirect_url: process.env.XENDIT_SUCCESS_REDIRECT_URL || undefined,
+        failure_redirect_url: process.env.XENDIT_FAILURE_REDIRECT_URL || undefined,
+        currency: 'IDR',
       }),
     })
-    const snap = await snapResponse.json() as { token?: string; redirect_url?: string; error_messages?: string[] }
-    if (!snapResponse.ok || !snap.token) {
+    const invoice = await invoiceResponse.json() as { id?: string; invoice_url?: string; message?: string; error_code?: string }
+    if (!invoiceResponse.ok || !invoice.id || !invoice.invoice_url) {
       await db(`orders?id=eq.${order.id}`, { method: 'PATCH', body: JSON.stringify({ payment_status: 'failed', fulfillment_status: 'cancelled' }) })
-      return res.status(502).json({ error: snap.error_messages?.join(', ') || 'Midtrans gagal membuat transaksi.' })
+      return res.status(502).json({ error: invoice.message || invoice.error_code || 'Xendit gagal membuat transaksi.' })
     }
 
     await db(`orders?id=eq.${order.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ midtrans_transaction_id: snap.token }),
+      body: JSON.stringify({ xendit_invoice_id: invoice.id }),
     })
-    res.status(201).json({ order: { ...order, snap_token: snap.token, redirect_url: snap.redirect_url } })
+    res.status(201).json({ order: { ...order, xendit_invoice_id: invoice.id, redirect_url: invoice.invoice_url } })
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : 'Pesanan belum dapat dibuat.' })
   }
 })
 
-app.post('/api/midtrans/webhook', async (req, res) => {
+app.post('/api/xendit/webhook', async (req, res) => {
   try {
-    if (!configured() || !midtransServerKey) return res.status(503).send('not configured')
-    const notification = req.body as Record<string, any>
-    const signature = crypto.createHash('sha512')
-      .update(`${notification.order_id}${notification.status_code}${notification.gross_amount}${midtransServerKey}`)
-      .digest('hex')
-    if (signature !== notification.signature_key) return res.status(403).json({ error: 'Invalid signature' })
+    if (!configured() || !xenditSecretKey || !xenditCallbackToken) return res.status(503).send('not configured')
+    const callbackToken = req.get('x-callback-token')
+    if (callbackToken !== xenditCallbackToken) return res.status(403).json({ error: 'Invalid callback token' })
 
-    const orderRows = await db(`orders?order_code=eq.${encodeURIComponent(notification.order_id)}&limit=1`) as Array<Record<string, any>>
+    const notification = req.body as Record<string, any>
+    const externalId = String(notification.external_id || '')
+    const orderRows = await db(`orders?order_code=eq.${encodeURIComponent(externalId)}&limit=1`) as Array<Record<string, any>>
     const order = orderRows[0]
     if (!order) return res.status(404).json({ error: 'Order not found' })
-    if (Number(notification.gross_amount) !== Number(order.total)) return res.status(400).json({ error: 'Invalid amount' })
+    if (notification.id && order.xendit_invoice_id && notification.id !== order.xendit_invoice_id) {
+      return res.status(400).json({ error: 'Invalid invoice' })
+    }
+    const paidAmount = Number(notification.paid_amount ?? notification.amount)
+    if (paidAmount !== Number(order.total)) return res.status(400).json({ error: 'Invalid amount' })
 
-    const transactionStatus = notification.transaction_status
-    const fraudStatus = notification.fraud_status
+    const transactionStatus = String(notification.status || '').toUpperCase()
     let paymentStatus = order.payment_status
     let fulfillmentStatus = order.fulfillment_status
-    if (transactionStatus === 'capture' || transactionStatus === 'settlement') {
-      if (fraudStatus === 'accept' || !fraudStatus) {
-        paymentStatus = 'paid'
-        if (fulfillmentStatus === 'awaiting_payment') fulfillmentStatus = 'payment_received'
-      }
-    } else if (transactionStatus === 'pending') {
+    if (transactionStatus === 'PAID' || transactionStatus === 'SETTLED') {
+      paymentStatus = 'paid'
+      if (fulfillmentStatus === 'awaiting_payment') fulfillmentStatus = 'payment_received'
+    } else if (transactionStatus === 'PENDING') {
       paymentStatus = 'pending'
-    } else if (transactionStatus === 'deny' || transactionStatus === 'cancel') {
+    } else if (transactionStatus === 'FAILED') {
       paymentStatus = 'failed'
       fulfillmentStatus = 'cancelled'
-    } else if (transactionStatus === 'expire') {
+    } else if (transactionStatus === 'EXPIRED') {
       paymentStatus = 'expired'
-      fulfillmentStatus = 'cancelled'
-    } else if (transactionStatus === 'refund' || transactionStatus === 'partial_refund') {
-      paymentStatus = 'refunded'
       fulfillmentStatus = 'cancelled'
     }
 
@@ -183,8 +184,8 @@ app.post('/api/midtrans/webhook', async (req, res) => {
       body: JSON.stringify({
         payment_status: paymentStatus,
         fulfillment_status: fulfillmentStatus,
-        midtrans_transaction_id: notification.transaction_id || order.midtrans_transaction_id,
-        payment_method: notification.payment_type || null,
+        xendit_invoice_id: notification.id || order.xendit_invoice_id,
+        payment_method: notification.payment_method || notification.payment_channel || null,
         updated_at: new Date().toISOString(),
       }),
     })

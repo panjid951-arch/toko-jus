@@ -1,22 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, CreditCard, LoaderCircle, MapPin, Store, X } from 'lucide-react'
 import type { CartItem, Fulfillment, Order } from './types'
 
-declare global {
-  interface Window {
-    snap?: {
-      pay: (token: string, callbacks: {
-        onSuccess: () => void
-        onPending: () => void
-        onError: () => void
-        onClose: () => void
-      }) => void
-    }
-  }
-}
-
 const formatPrice = (price: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(price)
-const clientKey = import.meta.env.VITE_MIDTRANS_CLIENT_KEY as string | undefined
 
 interface CheckoutProps {
   cart: CartItem[]
@@ -33,52 +19,16 @@ function Checkout({ cart, onClose, onTracking }: CheckoutProps) {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null)
-  const [snapReady, setSnapReady] = useState(false)
-
   const subtotal = useMemo(() => cart.reduce((total, item) => {
     const price = item.size === 'regular' ? item.product.price_regular : item.product.price_large
     return total + price * item.quantity
   }, 0), [cart])
   const shipping = fulfillment === 'delivery' ? Number(import.meta.env.VITE_DELIVERY_FEE_IDR || 5000) : 0
 
-  useEffect(() => {
-    if (!clientKey) return
-    const isProduction = !clientKey.startsWith('SB-')
-    const scriptUrl = isProduction ? 'https://app.midtrans.com/snap/snap.js' : 'https://app.sandbox.midtrans.com/snap/snap.js'
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${scriptUrl}"]`)
-    if (existing) {
-      if (window.snap) setSnapReady(true)
-      else existing.addEventListener('load', () => setSnapReady(true), { once: true })
-      return
-    }
-    const script = document.createElement('script')
-    script.src = scriptUrl
-    script.async = true
-    script.dataset.clientKey = clientKey
-    script.onload = () => setSnapReady(true)
-    script.onerror = () => setError('Halaman pembayaran belum dapat dimuat. Silakan coba lagi.')
-    document.body.appendChild(script)
-    return () => { script.onload = null; script.onerror = null }
-  }, [])
-
-  const launchPayment = (order: Order) => {
-    if (!order.snap_token || !window.snap) return
-    window.snap.pay(order.snap_token, {
-      onSuccess: () => onTracking(order.order_code, phone),
-      onPending: () => onTracking(order.order_code, phone),
-      onError: () => { setError('Pembayaran belum berhasil diproses. Status pesanan tetap menunggu konfirmasi gateway.'); onTracking(order.order_code, phone) },
-      onClose: () => onTracking(order.order_code, phone),
-    })
-  }
-
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
     if (!cart.length) return
-    if (!clientKey) {
-      setError('Pembayaran belum dikonfigurasi. Admin toko perlu memasang Client Key Midtrans.')
-      return
-    }
     const normalizedPhone = phone.replace(/[\s()+-]/g, '')
     if (!/^0?\d{9,14}$/.test(normalizedPhone)) {
       setError('Masukkan nomor WhatsApp yang aktif dengan format yang benar.')
@@ -113,7 +63,6 @@ function Checkout({ cart, onClose, onTracking }: CheckoutProps) {
       if (!response.ok || !payload.order) throw new Error(payload.error || 'Pesanan belum dapat dibuat.')
       setCreatedOrder(payload.order)
       sessionStorage.setItem('tracking_phone', normalizedPhone)
-      if (payload.order.snap_token && window.snap && snapReady) launchPayment({ ...payload.order, customer_phone: normalizedPhone })
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Terjadi kendala saat membuat pesanan.')
     } finally {
@@ -152,22 +101,20 @@ function Checkout({ cart, onClose, onTracking }: CheckoutProps) {
                 <div className="summary-total"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
                 <div className="summary-total"><span>Ongkir {fulfillment === 'pickup' ? '(ambil di toko)' : '(Pringsewu)'}</span><strong>{fulfillment === 'pickup' ? 'Gratis' : formatPrice(shipping)}</strong></div>
                 <div className="summary-grand"><span>Total pembayaran</span><strong>{formatPrice(subtotal + shipping)}</strong></div>
-                <div className="secure-payment"><CreditCard size={16} /><span>Pembayaran aman oleh <b>Midtrans</b><small>QRIS · E-wallet · Transfer bank · Kartu</small></span></div>
+                <div className="secure-payment"><CreditCard size={16} /><span>Pembayaran aman oleh <b>Xendit</b><small>QRIS · E-wallet · Transfer bank · Kartu</small></span></div>
               </div>
             </div>
             {error && <p className="form-error" role="alert">{error}</p>}
-            <button type="submit" className="checkout-submit" disabled={submitting || !clientKey}>
+            <button type="submit" className="checkout-submit" disabled={submitting}>
               {submitting ? <><LoaderCircle size={17} className="spinner" /> Menyiapkan pesanan...</> : <>Buat pesanan & bayar <ArrowRight size={17} /></>}
             </button>
-            {!clientKey && <p className="integration-hint">Checkout aktif setelah Client Key Midtrans dan konfigurasi server dipasang.</p>}
           </form>
         </> : <div className="payment-created">
           <span className="created-icon"><CheckCircle2 size={30} /></span>
           <span className="section-kicker">PESANAN TERCATAT</span>
           <h2>Hampir siap<br /><em>dinikmati.</em></h2>
-          <p>Order ID <strong>{createdOrder.order_code}</strong>. Status pembayaran akan berubah hanya setelah notifikasi resmi Midtrans terverifikasi.</p>
-          {createdOrder.redirect_url && <a className="checkout-submit payment-link" href={createdOrder.redirect_url} target="_blank" rel="noreferrer">Lanjutkan ke pembayaran Midtrans <ArrowRight size={17} /></a>}
-          {createdOrder.snap_token && snapReady && <button type="button" className="checkout-submit" onClick={() => launchPayment({ ...createdOrder, customer_phone: phone })}>Buka pembayaran <ArrowRight size={17} /></button>}
+          <p>Order ID <strong>{createdOrder.order_code}</strong>. Status pembayaran akan berubah hanya setelah callback resmi Xendit terverifikasi.</p>
+          {createdOrder.redirect_url && <a className="checkout-submit payment-link" href={createdOrder.redirect_url}>Lanjutkan ke pembayaran Xendit <ArrowRight size={17} /></a>}
           <button type="button" className="track-link" onClick={() => onTracking(createdOrder.order_code, phone)}>Lihat invoice & lacak pesanan <ArrowRight size={16} /></button>
           {error && <p className="form-error" role="alert">{error}</p>}
         </div>}
